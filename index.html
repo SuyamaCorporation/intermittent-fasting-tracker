@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>断食 タイムライン トラッカー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-neutral-950 text-neutral-100 min-h-screen">
+<div class="max-w-3xl mx-auto px-4 py-8">
+  <header class="mb-6">
+    <h1 class="text-3xl font-bold text-orange-400 mb-1">断食 タイムライン トラッカー</h1>
+    <p class="text-neutral-400">インターミッテント・ファスティングの記録と進捗可視化</p>
+  </header>
+
+  <!-- Protocol selector -->
+  <div class="bg-neutral-800 rounded-2xl p-5 mb-5">
+    <p class="text-sm text-neutral-400 mb-3 font-medium">断食プロトコル</p>
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4" role="group" aria-label="プロトコル選択">
+      <button onclick="setProtocol(16,8)" id="proto-16" class="proto-btn active px-3 py-2 rounded-xl text-sm font-bold bg-orange-600 text-white transition-colors" aria-pressed="true">16:8</button>
+      <button onclick="setProtocol(18,6)" id="proto-18" class="proto-btn px-3 py-2 rounded-xl text-sm font-bold bg-neutral-700 text-neutral-300 hover:bg-neutral-600 transition-colors" aria-pressed="false">18:6</button>
+      <button onclick="setProtocol(20,4)" id="proto-20" class="proto-btn px-3 py-2 rounded-xl text-sm font-bold bg-neutral-700 text-neutral-300 hover:bg-neutral-600 transition-colors" aria-pressed="false">20:4</button>
+      <button onclick="setProtocol(23,1)" id="proto-23" class="proto-btn px-3 py-2 rounded-xl text-sm font-bold bg-neutral-700 text-neutral-300 hover:bg-neutral-600 transition-colors" aria-pressed="false">OMAD</button>
+    </div>
+    <p class="text-xs text-neutral-500" id="proto-desc">断食: 16時間 / 食事: 8時間</p>
+  </div>
+
+  <!-- Timer -->
+  <div class="bg-neutral-800 rounded-2xl p-6 mb-5 text-center">
+    <div id="status-badge" class="inline-block px-4 py-1 rounded-full text-sm font-bold mb-4 bg-neutral-700 text-neutral-400">待機中</div>
+    <div class="text-6xl font-mono font-bold text-orange-300 mb-2" id="timer-display" aria-live="polite" aria-atomic="true">00:00:00</div>
+    <p class="text-neutral-500 text-sm mb-5" id="timer-label">断食を開始すると経過時間が表示されます</p>
+
+    <!-- Phase bar -->
+    <div class="relative mb-5">
+      <div class="bg-neutral-700 rounded-full h-4 overflow-hidden" role="progressbar" aria-label="断食進捗" id="phase-bar-container">
+        <div id="phase-bar" class="h-4 rounded-full transition-all duration-1000 bg-orange-500" style="width:0%"></div>
+      </div>
+      <div class="flex justify-between mt-1">
+        <span class="text-xs text-neutral-500">開始</span>
+        <span class="text-xs text-orange-400 font-medium" id="phase-label">-</span>
+        <span class="text-xs text-neutral-500" id="goal-label">-h</span>
+      </div>
+    </div>
+
+    <div class="flex gap-3 justify-center">
+      <button onclick="startFast()" id="start-btn" class="bg-orange-500 hover:bg-orange-400 text-white font-bold py-3 px-8 rounded-xl transition-colors" aria-label="断食開始">断食を開始</button>
+      <button onclick="endFast()" id="end-btn" class="hidden bg-neutral-700 hover:bg-neutral-600 text-white font-bold py-3 px-8 rounded-xl transition-colors" aria-label="断食終了">断食を終了</button>
+    </div>
+  </div>
+
+  <!-- Phase timeline -->
+  <div class="bg-neutral-800 rounded-2xl p-5 mb-5">
+    <p class="text-sm text-neutral-400 mb-4 font-medium">フェーズ別タイムライン</p>
+    <div id="phase-timeline" class="space-y-3"></div>
+  </div>
+
+  <!-- History -->
+  <div class="bg-neutral-800 rounded-2xl p-5">
+    <div class="flex items-center justify-between mb-4">
+      <p class="text-sm text-neutral-400 font-medium">履歴（直近7件）</p>
+      <button onclick="clearHistory()" class="text-xs text-neutral-600 hover:text-neutral-400 transition-colors" aria-label="履歴をクリア">クリア</button>
+    </div>
+    <div id="history-list" class="space-y-2"></div>
+  </div>
+</div>
+
+<script>
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+const PHASES = [
+  { h: 0, label: '血糖値安定期', desc: '食事後の消化・インスリン応答フェーズ', color: 'bg-yellow-500', icon: '🍽️' },
+  { h: 4, label: 'グリコーゲン消費', desc: '肝臓グリコーゲンが消費されエネルギー源が切り替わり始める', color: 'bg-amber-500', icon: '🔋' },
+  { h: 8, label: '脂肪燃焼開始', desc: '脂肪酸の酸化が活発化。ケトン体産生が始まる', color: 'bg-orange-500', icon: '🔥' },
+  { h: 12, label: 'ケトーシス移行', desc: 'ケトン体が主要エネルギー源に。脳の集中力が高まる', color: 'bg-red-500', icon: '⚡' },
+  { h: 16, label: 'オートファジー活性化', desc: '細胞の自食作用が活性化。老廃タンパク質の分解・リサイクルが進む', color: 'bg-purple-500', icon: '🔬' },
+  { h: 24, label: '深部オートファジー', desc: 'オートファジーがピークへ。成長ホルモン分泌増加', color: 'bg-violet-500', icon: '✨' },
+];
+
+let fastingHours = 16;
+let eatingHours = 8;
+let startTime = null;
+let timerInterval = null;
+
+function setProtocol(fast, eat) {
+  fastingHours = fast;
+  eatingHours = eat;
+  document.querySelectorAll('.proto-btn').forEach(b => {
+    b.classList.remove('bg-orange-600', 'text-white');
+    b.classList.add('bg-neutral-700', 'text-neutral-300');
+    b.setAttribute('aria-pressed', 'false');
+  });
+  const id = fast === 23 ? 'proto-23' : 'proto-' + fast;
+  document.getElementById(id).classList.remove('bg-neutral-700', 'text-neutral-300');
+  document.getElementById(id).classList.add('bg-orange-600', 'text-white');
+  document.getElementById(id).setAttribute('aria-pressed', 'true');
+  document.getElementById('proto-desc').textContent = `断食: ${fast}時間 / 食事: ${eat}時間`;
+  document.getElementById('goal-label').textContent = fast + 'h';
+  renderPhaseTimeline();
+}
+
+function startFast() {
+  startTime = Date.now();
+  localStorage.setItem('fastStart', startTime.toString());
+  document.getElementById('start-btn').classList.add('hidden');
+  document.getElementById('end-btn').classList.remove('hidden');
+  document.getElementById('status-badge').textContent = '断食中 🟠';
+  document.getElementById('status-badge').className = 'inline-block px-4 py-1 rounded-full text-sm font-bold mb-4 bg-orange-900 text-orange-300';
+  if (timerInterval) clearInterval(timerInterval);
+  timerInterval = setInterval(updateTimer, 1000);
+  updateTimer();
+}
+
+function endFast() {
+  if (!startTime) return;
+  const elapsed = Date.now() - startTime;
+  const hours = elapsed / 3600000;
+  const record = {
+    start: startTime,
+    end: Date.now(),
+    duration: elapsed,
+    protocol: `${fastingHours}:${eatingHours}`,
+    completed: hours >= fastingHours,
+  };
+  const history = loadHistory();
+  history.unshift(record);
+  if (history.length > 20) history.pop();
+  localStorage.setItem('fastHistory', JSON.stringify(history));
+  startTime = null;
+  localStorage.removeItem('fastStart');
+  clearInterval(timerInterval);
+  document.getElementById('timer-display').textContent = '00:00:00';
+  document.getElementById('phase-bar').style.width = '0%';
+  document.getElementById('status-badge').textContent = '完了！';
+  document.getElementById('status-badge').className = 'inline-block px-4 py-1 rounded-full text-sm font-bold mb-4 bg-green-900 text-green-300';
+  document.getElementById('start-btn').classList.remove('hidden');
+  document.getElementById('end-btn').classList.add('hidden');
+  document.getElementById('timer-label').textContent = '断食を開始すると経過時間が表示されます';
+  document.getElementById('phase-label').textContent = '-';
+  renderHistory();
+  setTimeout(() => {
+    document.getElementById('status-badge').textContent = '待機中';
+    document.getElementById('status-badge').className = 'inline-block px-4 py-1 rounded-full text-sm font-bold mb-4 bg-neutral-700 text-neutral-400';
+  }, 3000);
+}
+
+function updateTimer() {
+  if (!startTime) return;
+  const elapsed = Date.now() - startTime;
+  const totalSec = Math.floor(elapsed / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  document.getElementById('timer-display').textContent =
+    `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+
+  const elapsedHours = elapsed / 3600000;
+  const progress = Math.min((elapsedHours / fastingHours) * 100, 100);
+  document.getElementById('phase-bar').style.width = progress + '%';
+  document.getElementById('phase-bar').setAttribute('aria-valuenow', Math.round(progress));
+
+  // Current phase
+  let currentPhase = PHASES[0];
+  for (const p of PHASES) {
+    if (elapsedHours >= p.h) currentPhase = p;
+  }
+  document.getElementById('phase-label').textContent = currentPhase.icon + ' ' + currentPhase.label;
+  document.getElementById('timer-label').textContent =
+    elapsedHours >= fastingHours ? '🎉 目標達成！' : `目標まで残り ${((fastingHours - elapsedHours) * 60).toFixed(0)} 分`;
+
+  // Color phase bar
+  document.getElementById('phase-bar').className = `h-4 rounded-full transition-all duration-1000 ${currentPhase.color}`;
+  renderPhaseTimeline(elapsedHours);
+}
+
+function renderPhaseTimeline(elapsedHours) {
+  const el = document.getElementById('phase-timeline');
+  const goal = fastingHours;
+  el.innerHTML = PHASES.map((p, i) => {
+    const next = PHASES[i+1];
+    const active = elapsedHours !== undefined && elapsedHours >= p.h && (!next || elapsedHours < next.h);
+    const done = elapsedHours !== undefined && (!next || elapsedHours >= next.h) && elapsedHours >= p.h;
+    const inRange = p.h <= goal;
+    return `<div class="flex gap-3 items-start ${!inRange ? 'opacity-40' : ''}">
+      <div class="flex flex-col items-center">
+        <div class="w-8 h-8 rounded-full flex items-center justify-center text-sm flex-shrink-0 ${done ? p.color + ' text-white' : active ? 'border-2 border-orange-400 bg-neutral-900' : 'bg-neutral-700'}">${p.icon}</div>
+        ${i < PHASES.length-1 ? `<div class="w-0.5 h-full ${done ? p.color : 'bg-neutral-700'} mt-1 flex-shrink-0" style="min-height:16px"></div>` : ''}
+      </div>
+      <div class="pb-4">
+        <div class="flex items-center gap-2">
+          <span class="font-medium text-sm ${active ? 'text-orange-300' : done ? 'text-neutral-200' : 'text-neutral-400'}">${escapeHtml(p.label)}</span>
+          <span class="text-xs text-neutral-600">${p.h}h〜</span>
+          ${active ? '<span class="text-xs bg-orange-900 text-orange-300 px-2 py-0.5 rounded-full">現在</span>' : ''}
+        </div>
+        <p class="text-xs text-neutral-500 mt-0.5">${escapeHtml(p.desc)}</p>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem('fastHistory') || '[]'); } catch { return []; }
+}
+
+function clearHistory() {
+  localStorage.removeItem('fastHistory');
+  renderHistory();
+}
+
+function renderHistory() {
+  const history = loadHistory().slice(0, 7);
+  const el = document.getElementById('history-list');
+  if (history.length === 0) {
+    el.innerHTML = '<p class="text-neutral-600 text-sm text-center">記録はありません</p>';
+    return;
+  }
+  el.innerHTML = history.map(r => {
+    const dur = r.duration / 3600000;
+    const h = Math.floor(dur);
+    const m = Math.round((dur - h) * 60);
+    const date = new Date(r.start).toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' });
+    const time = new Date(r.start).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+    return `<div class="flex items-center justify-between bg-neutral-900 rounded-xl px-4 py-2.5">
+      <div>
+        <span class="text-sm text-neutral-300">${escapeHtml(date)} ${escapeHtml(time)}〜</span>
+        <span class="text-xs text-neutral-600 ml-2">${escapeHtml(r.protocol)}</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-orange-300 text-sm">${h}h${m}m</span>
+        ${r.completed ? '<span class="text-xs text-green-400">✓ 達成</span>' : '<span class="text-xs text-neutral-500">途中</span>'}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// Restore in-progress fast
+function restoreSession() {
+  const saved = localStorage.getItem('fastStart');
+  if (saved) {
+    startTime = parseInt(saved);
+    document.getElementById('start-btn').classList.add('hidden');
+    document.getElementById('end-btn').classList.remove('hidden');
+    document.getElementById('status-badge').textContent = '断食中 🟠';
+    document.getElementById('status-badge').className = 'inline-block px-4 py-1 rounded-full text-sm font-bold mb-4 bg-orange-900 text-orange-300';
+    timerInterval = setInterval(updateTimer, 1000);
+    updateTimer();
+  }
+}
+
+setProtocol(16, 8);
+renderHistory();
+restoreSession();
+</script>
+</body>
+</html>
